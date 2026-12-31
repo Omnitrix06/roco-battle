@@ -122,7 +122,10 @@ test('未知上限不会提前判倒下，调血、实际扣血、异常伤害�
  assert.equal(solve(e).hp[6],null)
  assert.equal(solve(e,e).hp[6],0)
  assert.equal(solve({...e,after:0}).info[6].stats[0],null)
- assert.equal(solve(e,{b:6,setHP:65},{...e,loss:30}).hpRange[6].max,65-3000/501)
+ // A 65% reading can mean 229 HP at max 355 or 328 HP at max 501.
+ const range=solve(e,{b:6,setHP:65},{...e,loss:30}).hpRange[6]
+ assert.ok(Math.abs(range.min-19900/355)<1e-8)
+ assert.ok(Math.abs(range.max-29800/501)<1e-8)
  assert.equal(solve(e,{...e,autoFrom:false,from:80,loss:0}).hp[6],80)
  const r=solve({...e,skill:thunder.skill,hit:222})
  assert.equal(r.warnings.length,1)
@@ -144,4 +147,76 @@ test('只用扣血和百分比只确认生命，不会推算出速度、其他�
  assert.equal(x.stats[5],null)
  assert.equal(x.pts[5],null)
  assert.equal(x.nature,null)
+})
+
+test('从满血累计整数扣血，舍入的余血不会让 0 血宠物存活或提前倒下',()=>{
+ const hit={a:6,b:0,autoFrom:true,from:100,hit:159}
+ const tiny=solve({...hit,hit:1,after:100})
+ assert.equal(tiny.current[0],353)
+ assert.ok(tiny.combatHP(0).max<100)
+ assert.deepEqual(tiny.previewHP({...hit,hit:353}),{min:0,max:0})
+ for(const after of [55,55.1]){
+   const first={...hit,after},last={...hit,hit:195}
+   const r=solve(first)
+   assert.equal(r.current[0],195)
+   assert.equal(r.hp[0],after)
+   assert.deepEqual(r.previewHP(last),{min:0,max:0})
+   assert.equal(solve(first,last).hp[0],0)
+   assert.equal(solve(first,{...last,hit:194}).current[0],1)
+ }
+ const e={a:0,b:6,autoFrom:true,from:100,hit:70}
+ const pair=solve({...e,after:84},{...e,after:67.7})
+ assert.deepEqual(pair.warnings,[])
+ assert.equal(pair.info[6].stats[0],434)
+ assert.equal(pair.current[6],294)
+ // A manual bar without a preceding damage history can span multiple HP ticks.
+ const uncertain=solve({b:0,setHP:55},{...hit,hit:194})
+ assert.equal(uncertain.hpRange[0].min,0)
+ assert.equal(uncertain.hp[0],null)
+ assert.equal(uncertain.current[0],null)
+ assert.equal(solve({b:0,setHP:55},{...hit,hit:196}).hp[0],0)
+})
+test('修改早期记录后跳过倒下宠物的受击和出招，校正后可以继续',()=>{
+ const first={a:6,b:0,autoFrom:true,from:100,hit:159,after:0}
+ const attack={...thunder,autoFrom:true,hit:70,after:83.9}
+ const second={...first,after:10}
+ const r=solve(first,attack,second)
+ assert.deepEqual(r.warnings.map(w=>w.index),[1,2])
+ assert.equal(r.ledger[1].skipped,true)
+ assert.equal(r.ledger[2].skipped,true)
+ assert.equal(r.hp[0],0)
+ assert.equal(r.hp[6],100)
+ assert.deepEqual(r.info[6].stats,base.info[6].stats)
+ for(const fixed of [solve(first,{b:0,setHP:50},attack),solve({...first,after:55.1},attack)]){
+   assert.equal(fixed.hp[6],83.9)
+   assert.equal(fixed.info[6].stats[4],205)
+   assert.deepEqual(fixed.warnings,[])
+ }
+})
+test('双攻技能按计算器实际选用的攻击面板核对，错误类型不锁定加点',()=>{
+ const wish={...bubble,skill:db.skills.find(x=>x.name==='愿力冲击').id,dual:2}
+ const wrong={...wish,dual:1}
+ assert.equal(damage(wrong),null)
+ assert.equal(damage({...wrong,power:80}),null)
+ const r=solve({...wrong,hit:87})
+ assert.match(r.warnings[0].text,/双攻/)
+ assert.deepEqual(r.info[6].stats,base.info[6].stats)
+ assert.ok(r.hp[0]<100)
+ assert.ok(damage(wish).hits.some(h=>h.av===200&&h.dv===165&&h.d===87))
+ assert.equal(solve({...wish,hit:87}).info[6].stats[2],200)
+ const t=structuredClone(s)
+ t.team[6].panel={1:250,2:200}
+ const cols=g.solve(t).cols
+ assert.equal(g.damage(t.team,cols,wish),null)
+ assert.ok(g.damage(t.team,cols,wrong).hits.every(h=>h.dv===160&&h.av===250))
+})
+test('血量不明时，依赖出招方或受击方血量的技能不假设满血',()=>{
+ const get=n=>db.skills.find(x=>x.name===n).id
+ const full={min:100,max:100}
+ const self={...bubble,autoFrom:true,skill:get('垂死反击')}
+ const target={...bubble,autoFrom:true,skill:get('燃尽')}
+ assert.equal(g.forecast(s.team,base.cols,self,full,null).conditional,true)
+ assert.equal(g.forecast(s.team,base.cols,target,null,full).conditional,true)
+ assert.equal(g.forecast(s.team,base.cols,self,null,full).conditional,false)
+ assert.equal(g.forecast(s.team,base.cols,target,full,null).conditional,false)
 })

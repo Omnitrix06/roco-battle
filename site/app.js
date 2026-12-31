@@ -36,7 +36,11 @@ function flash(text){const e=$('#notice');(modal.open?modal:document.body).appen
 function persist(){try{localStorage.setItem(cacheKey,JSON.stringify({state,ver,screen}))}catch{flash('浏览器无法保存进度，请导出对局')}}
 function change(fn,rerender=true){
  const old=structuredClone(state)
- try{fn();if(screen==='battle')res=g.solve(state)}
+ try{
+   fn()
+   if(state.events.length>2000)throw Error('单局最多保存 2000 条，请先导出对局')
+   if(screen==='battle')res=g.solve(state)
+ }
  catch(e){state=old;throw e}
  undo.push(old);if(undo.length>80)undo.shift()
  persist();if(rerender)render()
@@ -128,11 +132,11 @@ function meter(range){
  return `<div class="bar" style="--hp:${lo}%;--hi:${hi}%;--fill:${hi<=20?'#f47d67':hi<=50?'#efb34c':'#48d29f'}"><b>${esc(rangeText(range))}</b></div>`
 }
 function bar(i){
- const h=res.hp[i],max=info(i).stats[0]
- return meter(res.hpRange[i])+`<small>${max&&h!=null?Math.round(max*h/100):'？'} / ${max||'？'}</small>`
+ const max=info(i).stats[0]
+ return meter(res.hpRange[i])+`<small>${max?res.current[i]??'？':'？'} / ${max||'？'}</small>`
 }
 function healthLine(i,draft=null){
- const index=state.events.findLastIndex(e=>e.b===i&&(e.hit||e.after!=null||e.setHP!=null))
+ const index=state.events.findLastIndex((e,j)=>!res.ledger[j].skipped&&e.b===i&&(e.hit||e.after!=null||e.setHP!=null))
  const ev=draft||state.events[index]
  const range=draft?res.previewHP(ev):res.hpRange[i]
  const total=ev?.hit*(ev?.count??1),loss=ev?.loss??total
@@ -145,7 +149,7 @@ function estimate(i,s){
  const b=state.active[i<6?1:0]
  if(res.hp[i]===0||res.hp[b]===0)return ''
  try{
-   const d=g.forecast(state.team,res.cols,{a:i,b,skill:s.id},res.hpRange[b],res.hpRange[i])
+   const d=g.forecast(state.team,res.cols,{a:i,b,skill:s.id,autoFrom:true},res.combatHP(b),res.combatHP(i))
    return d?`<b class="estimate" title="默认条件下的预计单段伤害">${damageText(d)}</b>`:''
  }catch{return ''}
 }
@@ -174,7 +178,7 @@ function field(id,label,value='',hint='',ext=''){
  return `<label>${label}<input type="number" step="any" inputmode="decimal" id="${id}" placeholder="${hint}" value="${value}" ${ext}></label>`
 }
 function deductions(i,x){
- const hits=state.events.filter(e=>e.hit&&(e.a===i||e.b===i))
+ const hits=state.events.filter((e,j)=>!res.ledger[j].skipped&&e.hit&&(e.a===i||e.b===i))
  if(!hits.length)return ''
  const sources=new Set()
  state.events.forEach((ev,k)=>{
@@ -200,8 +204,10 @@ function deductions(i,x){
  return `<div class="deductions">${evidence?`<div>${esc(evidence)}　·　伤害无法测速度</div>`:''}<b>${points}</b><div>${esc(nature)}</div>${hint?`<span>${hint}</span>`:''}</div>`
 }
 function battle(){
- const a=actor(),b=target(),s=g.skills.get(move()),r=state.active[1],x=info(r),last=res.warnings.at(-1)
- const pending=state.events.findLastIndex(ev=>!ev.skill&&ev.hit&&[ev.a,ev.b].includes(r))
+ const a=actor(),b=target(),s=g.skills.get(move()),r=state.active[1],x=info(r)
+ const involved=ev=>ev.a===r||ev.b===r
+ const last=res.warnings.findLast(w=>involved(state.events[w.index]))
+ const pending=state.events.findLastIndex((ev,j)=>!res.ledger[j].skipped&&!ev.skill&&ev.hit&&involved(ev))
  const hpChoices=x.stats[0]==null&&res.ledger.some((v,k)=>v.health&&state.events[k].b===r)?[...new Set(x.cols[0].map(v=>v.value))].sort((a,b)=>a-b):[]
  root.innerHTML=`<div class="pagehead"><div><h1>实战推算</h1><p>点头像换宠，技能旁为预计单段伤害。已记录 ${state.events.length} 条。</p></div>
  <div class="tools">${btn('undo',icon('back')+'撤销','',undo.length?'':'disabled') }${btn('history',icon('time')+'记录') }${btn('export',icon('down')+'导出') }${btn('new','下一局')}</div></div>
@@ -235,10 +241,10 @@ function capture(){
    if(input&&input.value!=='')ev[k]=Number(input.value)
  }
  for(const k of ['onlyHP','skipHP','burst'])if($('#'+k).checked)ev[k]=true
- if(!$('#from').dataset.manual){
+ if(!$('#from').dataset.manual||ev.from==null){
    ev.autoFrom=true
    ev.from=res.hpRange[b]?.max??100
- }else if(ev.from==null){ev.from=100;ev.skipHP=true;ev.unknownFrom=true}
+ }
  return ev
 }
 function predict(){
@@ -249,18 +255,19 @@ function predict(){
  line.innerHTML=healthLine(ev.b)
  $('#entry button.primary').innerHTML=icon('check')+(ev.hit?'扣血并推算':ev.after!=null?'更新血量':'记录并推算')
  if(!ev.skill&&ev.hit==null&&ev.after==null)return
+ if(res.hp[ev.a]===0||res.hp[ev.b]===0||ev.from===0){p.textContent='请先换宠或调血';return}
  try{
    g.validate(ev)
    if(ev.hit||ev.after!=null)line.innerHTML=healthLine(ev.b,ev)
    if(ev.skill){
-     const d=g.forecast(state.team,res.cols,ev,ev.autoFrom?res.hpRange[ev.b]:null,res.hpRange[ev.a])
-     p.textContent=d?'预计单段 '+damageText(d):'仅记录'
+     const d=g.forecast(state.team,res.cols,ev,res.combatHP(ev.b,ev.autoFrom?null:ev.from),res.combatHP(ev.a))
+     p.textContent=d?'预计单段 '+damageText(d):g.skills.get(ev.skill)?.category==='dual'?(ev.dual?'类型与面板不符':'请选伤害类型'):'仅记录'
    }else if(ev.hit)p.textContent=ev.after!=null?'按实测血量记录':'可选填剩余血量'
  }catch(e){p.textContent='请检查输入'}
 }
 function submit(){
  const ev=capture()
- if(res.hp[ev.a]===0||res.hp[ev.b]===0)throw Error('有宠物已倒下，请先换宠或调整血量')
+ if(res.hp[ev.a]===0||res.hp[ev.b]===0||ev.from===0)throw Error('有宠物已倒下，请先换宠或调整血量')
  g.validate(ev)
  change(()=>state.events.push(ev))
  const ok=res.ledger.at(-1),w=res.warnings.find(w=>w.index===state.events.length-1)
@@ -293,12 +300,18 @@ function addKnownMove(moves,id){
  if(empty>=0)moves[empty]=id
  else if(moves.length<4)moves.push(id)
 }
+function chooseDual(skill){
+ choice.dualSkill=skill
+ show(title(g.skills.get(skill).name+' · 伤害类型')+
+   '<p>按当时实际使用的攻击属性选择。不确定时可只记血量，稍后在记录中修改。</p>'+
+   `<div class="actions">${btn('dualType:0','暂不确定')}${btn('dualType:1','物理')}${btn('dualType:2','魔法')}</div>`,'narrow')
+}
 function history(){
  show(title('对战记录')+`<p>可给未知出招补录技能。补录或删除后会按时间顺序重新推算。</p><div id="results">${state.events.map((ev,j)=>{
    const {a,b,skill,hit,after,setHP}=ev,w=res.warnings.filter(x=>x.index===j)
    return `<div class="line"><div><b>${j+1}　${setHP!=null?esc(name(b))+' 调血 '+setHP+'%':esc(name(a))+' → '+esc(name(b))}</b>
-   ${setHP!=null?'':`<p>${esc(g.skills.get(skill)?.name||(hit?'技能未知':'仅血量'))}　${hit?hit+' × '+(ev.count||1):'—'}　${esc(rangeText(res.ledger[j].before))} → ${esc(rangeText(res.ledger[j].after))}</p>`}
-   ${w.map(x=>`<p class="warning">${esc(x.text)}</p>`).join('')}</div>${!skill&&hit&&setHP==null?btn('attach:'+j,'补录技能','small'):''}${hit&&setHP==null?btn('supply:'+j,after==null?'补余血':'改余血','small'):''}${btn('remove:'+j,'删除','small')}</div>`
+   ${setHP!=null?'':`<p>${esc(g.skills.get(skill)?.name||(hit?'技能未知':'仅血量'))}${ev.dual===1?'（物理）':ev.dual===2?'（魔法）':''}　${hit?hit+' × '+(ev.count||1):'—'}　${esc(rangeText(res.ledger[j].before))} → ${esc(rangeText(res.ledger[j].after))}</p>`}
+   ${w.map(x=>`<p class="warning">${esc(x.text)}</p>`).join('')}</div>${!res.ledger[j].skipped&&hit&&(!skill||g.skills.get(skill)?.category==='dual')?btn('attach:'+j,skill?'改类型':'补录技能','small'):''}${hit&&!res.ledger[j].skipped?btn('supply:'+j,after==null?'补余血':'改余血','small'):''}${btn('remove:'+j,'删除','small')}</div>`
  }).reverse().join('')||'<p>暂无记录</p>'}</div>`)
 }
 
@@ -316,16 +329,19 @@ function readSave(data){
  const moves=a=>Array.isArray(a)&&a.length<=4&&a.every(v=>v===null||g.skills.has(v))
  if(!Array.isArray(s.team)||s.team.length!==12||!Array.isArray(s.events)||s.events.length>2000)fail()
  for(const m of s.team){
-   if(!moves(m.moves)||!Array.isArray(m.pts)||typeof m.id!=='string'||typeof m.nature!=='string'||!m.panel||typeof m.panel!=='object')fail()
+   if(!moves(m.moves)||!Array.isArray(m.pts)||typeof m.id!=='string'||typeof m.nature!=='string'||!m.panel||Array.isArray(m.panel)||typeof m.panel!=='object')fail()
    if(Object.entries(m.panel).some(([k,v])=>!/^[0-5]$/.test(k)||!Number.isInteger(v)||v<1||v>9999))fail()
    if(m.id)g.columns(m)
    else if(m.pts.length||m.nature||m.moves.length)fail()
  }
  for(const e of s.events){
    if(!Number.isInteger(e.b)||e.b<0||e.b>=12)fail()
-   if(e.setHP!=null){if(!Number.isFinite(e.setHP)||e.setHP<0||e.setHP>100)fail();continue}
-   if(e.autoFrom!=null&&typeof e.autoFrom!=='boolean')fail()
-   if(!moves(e.moves)||!moves(e.other)||e.dual!=null&&![1,2].includes(e.dual)||!Number.isFinite(e.attackerHP))fail()
+   if(e.setHP!=null){
+     if(!Number.isFinite(e.setHP)||e.setHP<0||e.setHP>100||Object.keys(e).some(k=>k!=='b'&&k!=='setHP'))fail()
+     continue
+   }
+   if(['autoFrom','unknownFrom','skipHP','onlyHP','burst'].some(k=>k in e&&typeof e[k]!=='boolean'))fail()
+   if(!moves(e.moves)||!moves(e.other)||!Number.isFinite(e.attackerHP))fail()
    g.validate(e)
  }
  const mode=data.screen==='battle'?'battle':'setup'
@@ -399,7 +415,7 @@ function dispatch(act,v,t){
  case 'saved':{
    const data=JSON.parse(localStorage.getItem(savedKey)||'null')
    if(!data)throw Error('暂无已保存的我方阵容')
-   const s={...state,example:false,active:[data.lead,state.active[1]],events:[],team:[...data.team,...state.team.slice(6)]}
+   const s={...state,side:0,example:false,active:[data.lead,state.active[1]],events:[],team:[...data.team,...state.team.slice(6)]}
    readSave({state:s});ask('载入我的阵容','将替换我方六只宠物、清除本局记录并保留对方阵容。',()=>reset(s));break
  }
  case 'clear':ask('清空重配','将清空双方阵容与记录。另存的我方阵容会保留。',()=>reset({...g.sample(),team:Array.from({length:12},()=>g.member())}));break
@@ -417,11 +433,16 @@ function dispatch(act,v,t){
  case 'backGear':editor();break
  case 'choose':choose(i,j);break
  case 'all':searchAll=!searchAll;findSkill();break
- case 'skill':case 'forget':{
+ case 'dualType':case 'skill':case 'forget':{
    const {i,j,record}=choice
    if(record!=null){
+     if(act==='skill'&&g.skills.get(v)?.category==='dual'){chooseDual(v);break}
+     const dual=act==='dualType'?Number(v):0
+     if(act==='dualType')v=choice.dualSkill
      change(()=>{
        const ev=state.events[record]
+       if(dual)ev.dual=dual
+       else delete ev.dual
        ev.skill=v
        // Older saves marked every unidentified hit with an HP reading as HP-only.
        if(!('autoFrom' in ev))delete ev.onlyHP
@@ -472,7 +493,11 @@ function dispatch(act,v,t){
  }
  case 'attach':{
    const fromHistory=modal.open
-   choose(state.events[i].a,0,false,i)
+   const ev=state.events[i]
+   if(g.skills.get(ev.skill)?.category==='dual'){
+     choice={i:ev.a,record:i}
+     chooseDual(ev.skill)
+   }else choose(ev.a,0,false,i)
    choice.fromHistory=fromHistory
    break
  }
@@ -489,7 +514,7 @@ function dispatch(act,v,t){
  show(title('使用说明')+`<h3>开局</h3><p>示例可直接试算。点卡片更换宠物、选择性格、三项加点和携带技能。对方只确定部分信息时可单独勾选。手填面板值具有最高优先级。</p>
  <h3>对战</h3><p>点头像换宠，点我方技能看预计伤害。对方四个技能都能留空。输入实战单段伤害，按回车或点「扣血并推算」。知道剩余百分比时可一并填写。生命上限未知时显示剩余范围，连击会累计扣血。点「调血」可直接订正。</p>
  <h3>没看清出招</h3><p>点出招方的「技能未知」，填伤害就能扣血。点「记录」里的「补录技能」查看可能匹配的招式，确认后按原记录核对攻防。候选不会自动填入。</p>
- <h3>如何看结果</h3><p>按 60 级、三项满个体、不加双防的性格推算。只在候选一致时显示结果。物理核对物攻和物防，魔法核对魔攻和魔防。生命依赖扣血与百分比变化，击倒时不推生命。伤害不能测出速度。对手的速度加点只显示手动配置，性格候选也不代表已加点。从满血开始或前后读数都带小数时，若余血带小数，容差自动取 0.1 个百分点。其他情况取 0.5，可手动调整。</p>
+ <h3>如何看结果</h3><p>按 60 级、三项满个体、不加双防的性格推算。只在候选一致时显示结果。物理核对物攻和物防，魔法核对魔攻和魔防。生命依赖扣血与百分比变化，击倒时不推生命。伤害不能测出速度。对手的速度加点只显示手动配置，性格候选也不代表已加点。从满血连续扣血时，整数读数默认容差 0.5 个百分点，小数读数为 0.1。手动调血后会考虑前后读数的舍入误差。若宠物已倒下，请先调血或换宠，后续冲突的记录会暂时跳过。</p>
  <p>默认采用计算器初始场景。场地、强化、入场次数、护盾、临时效果等不会自动跟踪。条件不明时可填写含全部倍率的等效威力，或只推生命。相同单段连击请填段数。无法确认的数值显示问号。</p>
  <p>记录仅存于当前浏览器。导出可备份整局。图标来自 BWIKI 与 Evenstar，计算模块使用 MIT 许可。</p>`);break
  }

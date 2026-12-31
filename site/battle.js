@@ -138,7 +138,7 @@ export function createEngine(db){
      if(after!=null)hp[b]=after
      else if(hit&&cols[b]){
        const max=only(cols[b][0].map(x=>x.value))
-       hp[b]=max?Math.max(0,from-100*loss/max):null
+       hp[b]=max&&!ev.unknownFrom?Math.max(0,from-100*loss/max):null
      }
      if(!hit)return
      if(after>0&&from>after&&loss>0&&!ev.skipHP){

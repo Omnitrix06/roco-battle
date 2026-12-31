@@ -18,10 +18,12 @@ const move=()=>team(actor()).moves[activeMove]
 const profile=m=>g.describe(g.columns(m))
 const art=p=>window.__icons?.[p.fullName]?window.__icons[p.fullName]:names.includes(p.fullName)?'./icons/'+encodeURIComponent(p.fullName)+'.png':'https://rococalc.top'+(p.asset?.localUrl||'/assets/spirits/'+p.id+'.png')
 const img=p=>`<span class="portrait" style="--tone:${tint(p.types[0])}"><img src="${esc(art(p))}" alt="" loading="lazy"></span>`
-const skillArt=s=>`<span class="skillpic" style="--tone:${tint(s.type)}">${esc(s.type?.[0]||'技')}${s.iconUrl?.startsWith('https://patchwiki.biligame.com/')?`<img src="${esc(s.iconUrl)}" loading="lazy" alt="">`:''}</span>`
+const skillArt=s=>`<span class="skillpic" style="--tone:${tint(s.type)}">${esc(s.type?.[0]||'技')}${s.iconUrl?.startsWith('https://patchwiki.biligame.com/')?`<img src="${esc(window.__skills?.[s.name]||s.iconUrl)}" data-name="${esc(s.name)}" loading="lazy" alt="">`:''}</span>`
 document.addEventListener('error',e=>{const el=e.target;if(el.tagName!=='IMG')return
  if(el.src.startsWith('https://rococalc.top/')&&!el.dataset.retry){el.dataset.retry='1';el.src=el.src.replace('https://rococalc.top/','https://raw.githubusercontent.com/Evenstar-tools/roco-calculator/'+ver.revision+'/public/')}
- else el.hidden=true},true)
+ else if(el.closest('.skillpic')&&!el.dataset.retry){
+   el.dataset.retry='1';el.src='https://raw.githubusercontent.com/Omnitrix06/roco-battle-review/bc47bad0d13e8208d8fd522b0fc71f10c56317ba/'+encodeURIComponent('图标库')+'/'+encodeURIComponent('技能')+'/'+encodeURIComponent(el.dataset.name)+'.png'
+ }else el.hidden=true},true)
 function flash(text){const e=$('#notice');(modal.open?modal:document.body).append(e);e.textContent=text;e.hidden=false;clearTimeout(timer);timer=setTimeout(()=>e.hidden=true,3700)}
 function persist(){try{localStorage.setItem(cacheKey,JSON.stringify({state,ver,screen}))}catch{flash('浏览器无法保存进度，请导出对局')}}
 function change(fn,rerender=true){
@@ -147,7 +149,7 @@ function battle(){
  <div class="stats">${labels.map((l,k)=>`<div class="${x.pts[k]?'yes':''}">${l}${x.signs[k]===1?'↑':x.signs[k]===-1?'↓':''}<b>${x.stats[k]??'？'}</b><small>${x.pts[k]==null?'加点 ？':x.pts[k]?'已加点':'未加点'}</small></div>`).join('')}</div>
  ${last?btn('history',esc('第 '+(last.index+1)+' 条 · '+last.text),'warning'):''}</div>
  </div></div>
- <section class="away opp">${head(1,'点击头像切换，点击问号补充配置')}<div class="grid">${each6(j=>bench(j+6))}</div></section>`
+ <section class="away opp">${head(1,'点头像换宠，点性格和加点可校正')}<div class="grid">${each6(j=>bench(j+6))}</div></section>`
  predict()
 }
 function capture(){

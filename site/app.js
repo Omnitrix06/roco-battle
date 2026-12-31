@@ -217,7 +217,7 @@ function history(){
  }).reverse().join('')||'<p>暂无记录</p>'}</div>`)
 }
 
-let status='核对中',latest=''
+let status='未核验',latest=''
 function render(){
  $('#steps').innerHTML=btn('setup','<b>1</b> 配置阵容',screen==='setup'?'here':'')+'<i></i>'+btn('start','<b>2</b> 实战推算',screen==='battle'?'here':'')
  if(screen==='battle')battle();else setup()
@@ -343,8 +343,12 @@ function dispatch(act,v,t){
  case 'history':history();break
  case 'remove':change(()=>state.events.splice(i,1));history();break
  case 'undo':if(undo.length){state=undo.pop();res=g.solve(state);activeMove=-1;persist();render()}break
+ case 'verify':checkVersion();break
  case 'version':
- show(title('国服计算规则')+`<p>当前使用 Evenstar ${esc(ver.tag)} · ${esc(ver.patch)}。${esc(latest?'上游最新发布 '+latest:'暂未取得上游版本')}。</p><p>系统每 6 小时尝试检查一次，校验和测试通过后更新仓库中的网页。下载到电脑的单文件请重新下载新版。已打开的页面不会在对局中途切换公式。右上角仅核对发布标签，图鉴补丁由更新任务检查。</p><p><a href="https://github.com/Evenstar-tools/roco-calculator/tree/${ver.revision}" target="_blank" rel="noopener">查看计算源码 ↗</a>　<a href="https://github.com/Evenstar-tools/roco-calculator/releases/latest" target="_blank" rel="noopener">上游发布 ↗</a></p>`,'narrow');break
+ show(title('国服计算规则')+`<p>当前使用 Evenstar ${esc(ver.tag)} · ${esc(ver.patch)}。</p>
+ <p>版本由维护者手动更新。本页只在你点击下方按钮时核对上游发布标签，图鉴补丁需另行核对。</p>
+ <div class="sectionhead loadout">${btn('verify','手动核对版本')}<span id="versionStatus">${esc(latest?'上游 '+latest+' · '+status:status)}</span></div>
+ <p><a href="https://github.com/Evenstar-tools/roco-calculator/tree/${ver.revision}" target="_blank" rel="noopener">查看计算源码 ↗</a>　<a href="https://github.com/Evenstar-tools/roco-calculator/releases/latest" target="_blank" rel="noopener">上游发布 ↗</a></p>`,'narrow');break
  case 'help':
  show(title('使用说明')+`<h3>开局</h3><p>示例可直接试算。点卡片更换宠物、选择性格、三项加点和携带技能。对方只确定部分信息时可单独勾选。手填面板值具有最高优先级。</p>
  <h3>对战</h3><p>点头像换宠，点技能决定出招方，点铅笔换技能。先看预计单段伤害，再填写实际伤害和剩余百分比。没有伤害的技能也能记录。调血只订正进度。记录中的删除会重新计算后续证据。</p>
@@ -387,7 +391,13 @@ async function init(){
  ver=meta;g=createEngine(db);state={...g.sample(),example:true}
  try{const data=JSON.parse(localStorage.getItem(cacheKey)||'null');if(data)loadSave(data)}catch{flash('旧对局无法读取，已显示示例')}
  render()
+ $('#ver').textContent=ver.season+' · '+ver.tag+' · 版本信息'
+}
+async function checkVersion(){
  const badge=$('#ver')
+ const result=$('#versionStatus')
+ result.textContent='核对中'
+ latest=''
  badge.textContent=ver.season+' · '+ver.tag+' · 核对中'
  try{
    const r=await fetch('https://api.github.com/repos/Evenstar-tools/roco-calculator/releases/latest',{signal:AbortSignal.timeout(6000),cache:'no-store'})
@@ -395,6 +405,7 @@ async function init(){
    latest=(await r.json()).tag_name
    status=latest===ver.tag?'版本一致':'有新版本'
  }catch{status='未核验'}
+ result.textContent=latest?'上游 '+latest+' · '+status:'无法核验，请稍后再试'
  badge.className=latest===ver.tag?'current':'stale'
  badge.textContent=ver.season+' · '+ver.tag+' · '+status
 }

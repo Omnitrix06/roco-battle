@@ -2,11 +2,12 @@ const {chromium}=require('playwright')
 const {pathToFileURL}=require('url')
 const assert=require('assert/strict')
 ;(async()=>{
- const errors=[]
+ const errors=[],checks=[]
  const browser=await chromium.launch({channel:'msedge',headless:true})
  try{
  const p=await browser.newPage({viewport:{width:1440,height:900}})
  p.setDefaultTimeout(5000)
+ p.on('request',r=>{if(r.url().includes('api.github.com/'))checks.push(r.url())})
  p.on('pageerror',e=>{console.error(e);errors.push(e)})
  const click=act=>p.locator('[data-act="'+act+'"]').first().click()
  const fill=(id,v)=>p.fill('#'+id,''+v)
@@ -67,6 +68,11 @@ const assert=require('assert/strict')
  assert.match(await content('.result'),/434/)
  assert.equal(await p.locator('.bench.on').count(),2)
  assert.deepEqual(errors,[])
+ assert.deepEqual(checks,[])
+ await click('version')
+ assert.deepEqual(checks,[])
+ assert.equal(await p.locator('[data-act=verify]').count(),1)
+ await click('close')
  console.log('Edge UI passed',await content('#ver'))
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

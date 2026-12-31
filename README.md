@@ -1,6 +1,6 @@
 # 洛克实战计算器
 
-[直接打开网页](https://omnitrix06.github.io/roco-battle/) · [下载单文件 HTML](https://github.com/Omnitrix06/roco-battle/raw/refs/heads/main/docs/index.html) · [查看更新记录](https://github.com/Omnitrix06/roco-battle/actions/workflows/pages.yml) · [录像与手动复盘工作流](https://github.com/Omnitrix06/roco-battle-review)
+[直接打开网页](https://omnitrix06.github.io/roco-battle/) · [下载单文件 HTML](https://github.com/Omnitrix06/roco-battle/raw/refs/heads/main/docs/index.html) · [查看版本记录](https://github.com/Omnitrix06/roco-battle/commits/main/) · [录像与手动复盘工作流](https://github.com/Omnitrix06/roco-battle-review)
 
 这是给《洛克王国：世界》玩家使用的非官方实战工具。打开后可用示例试算，或点「清空重配」开始自己的对局。无需账号或 AI。
 
@@ -10,7 +10,7 @@
 2. 点下排头像选择对手的六只宠物。性格和加点可以留空。已知其中几项就填几项，面板手填值优先。
 3. 进入「实战推算」。点击头像切换当前宠物。点击任一方技能，自动设置出招方向。加号添加新技能，铅笔更换技能。默认列出可学技能，点击「可学技能」可切换全部技能。
 4. 先看预计单段伤害，再输入实际单段伤害和受击后的百分比。受击前血量默认沿用上一条记录，可手动修正。按回车或点「记录并推算」。也可以只记技能、校正血量、撤销或删除一条记录。
-5. 选择「下一局」可保留我方配置并清空对方。进度保存在当前浏览器，可用「导出」保存整局 JSON 并在其他设备导入。公开仓库不接收对局数据。版本检查和未内嵌图标的加载需要联网。
+5. 选择「下一局」可保留我方配置并清空对方。进度保存在当前浏览器，可用「导出」保存整局 JSON 并在其他设备导入。公开仓库不接收对局数据。手动核对版本和加载未内嵌的图标需要联网。
 
 ## 试算
 
@@ -33,11 +33,11 @@
 
 ## 更新与本地开发
 
-[定时任务](.github/workflows/pages.yml) 每 6 小时请求上游最新发布标签、国服配置及线上图鉴。规则版本或图鉴内容变化时取相应源码重新打包，通过赛季、数据完整性和回归测试后自动提交并部署。任务失败时已发布版本继续可用。可在 Actions 里手动运行 Sync rules and publish Pages。
+本项目没有定时任务。点击页面右上角的「版本信息」后，可选择「手动核对版本」。此操作只对比上游发布标签，不会下载或替换规则。即使标签相同也可能有新的图鉴补丁。
 
-右上角核对的是发布标签。标签相同仍可能有图鉴补丁待同步。打开中的网页不会中途更换规则，更新后请刷新。下载的 HTML 是固定版本，需重新下载。历史复盘仓库保留当时的规则快照。
+GitHub Pages 从 main 分支的 docs 目录直接发布。只有维护者手动运行更新脚本、检查结果、重新打包并提交到 main 后，网页才会使用新的计算规则。下载的 HTML 与历史复盘工作流保留各自版本。
 
-使用 Node.js 24 和 Python 3.11 以上，在项目根目录执行以下命令。
+使用 Node.js 24 和 Python 3.11 以上，如需手动更新，可在项目根目录依次执行以下命令。任一步失败时，保留已发布版本。
 
 ```sh
 npm ci --ignore-scripts

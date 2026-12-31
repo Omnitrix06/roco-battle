@@ -136,7 +136,7 @@ function healthLine(i,draft=null){
  const ev=draft||state.events[index]
  const range=draft?res.previewHP(ev):res.hpRange[i]
  const total=ev?.hit*(ev?.count??1),loss=ev?.loss??total
- const delta=ev?.hit?`${loss===total?'':'伤害 '+total+' · '}${draft?'待扣':'上次'} −${loss}`:draft?'待记录':''
+ const delta=ev?.hit&&ev.setHP==null?`${loss===total?'':'伤害 '+total+' · '}${draft?'待扣':'上次'} −${loss}`:draft?'待记录':''
  return `<span>生命</span>${meter(range)}${delta?`<strong>${delta}</strong>`:''}${!draft&&ev?.hit&&ev.after==null&&ev.setHP==null?btn('supply:'+index,'补余血','supply'):''}`
 }
 const damageText=d=>d.min===d.max?String(d.min):d.min+'–'+d.max
@@ -298,7 +298,7 @@ function history(){
    const {a,b,skill,hit,after,setHP}=ev,w=res.warnings.filter(x=>x.index===j)
    return `<div class="line"><div><b>${j+1}　${setHP!=null?esc(name(b))+' 调血 '+setHP+'%':esc(name(a))+' → '+esc(name(b))}</b>
    ${setHP!=null?'':`<p>${esc(g.skills.get(skill)?.name||(hit?'技能未知':'仅血量'))}　${hit?hit+' × '+(ev.count||1):'—'}　${esc(rangeText(res.ledger[j].before))} → ${esc(rangeText(res.ledger[j].after))}</p>`}
-   ${w.map(x=>`<p class="warning">${esc(x.text)}</p>`).join('')}</div>${!skill&&hit&&setHP==null?btn('attach:'+j,'补录技能','small'):''}${btn('remove:'+j,'删除','small')}</div>`
+   ${w.map(x=>`<p class="warning">${esc(x.text)}</p>`).join('')}</div>${!skill&&hit&&setHP==null?btn('attach:'+j,'补录技能','small'):''}${hit&&setHP==null?btn('supply:'+j,after==null?'补余血':'改余血','small'):''}${btn('remove:'+j,'删除','small')}</div>`
  }).reverse().join('')||'<p>暂无记录</p>'}</div>`)
 }
 
@@ -450,14 +450,22 @@ function dispatch(act,v,t){
  }
  case 'supply':{
    const ev=state.events[i]
-   show(title(name(ev.b)+' · 补录第 '+(i+1)+' 条余血')+`<p>本次伤害 ${ev.hit} × ${ev.count||1}。补录会重算生命和加点，不会再次扣血。</p>`+
-     field('reading','受击后的剩余血量 %','','如 83.9')+`<div class="actions">${btn('saveReading:'+i,'确认','primary')}</div>`,'narrow')
+   const oldDefault=!('autoFrom' in ev)&&ev.err===.5&&ev.after==null
+   show(title(name(ev.b)+' · 第 '+(i+1)+' 条余血')+`<p>本次伤害 ${ev.hit} × ${ev.count||1}。确认后重算原记录，不会再次扣血。</p>`+
+     `<div class="formrow">${field('reading','受击后余血 %',ev.after??'','如 83.9')}${field('readingErr','容差 ± %',oldDefault?'':ev.err??'','自动')}</div>
+     <p>容差留空时按读数精度自动调整。只看到整数百分比时请填整数。</p>
+     <div class="actions">${btn('saveReading:'+i,'确认','primary')}</div>`,'narrow')
    $('#reading').focus()
    break
  }
  case 'saveReading':{
    if(!$('#reading').value)throw Error('请填写剩余血量')
-   change(()=>state.events[i].after=Number($('#reading').value))
+   change(()=>{
+     const ev=state.events[i]
+     ev.after=Number($('#reading').value)
+     if($('#readingErr').value==='')delete ev.err
+     else ev.err=Number($('#readingErr').value)
+   })
    modal.close()
    flash(res.warnings.find(w=>w.index===i)?.text||'余血已补录，推算已更新')
    break

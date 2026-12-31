@@ -37,7 +37,7 @@ function show(html,cls=''){
  if(modal.contains($('#notice')))document.body.append($('#notice'));modal.className=cls;modal.innerHTML=html
  if(!modal.open)modal.showModal()
 }
-function title(name){return `<div class="modalhead"><h2>${esc(name)}</h2>${btn('close',icon('close'),'small','aria-label="关闭"')}</div>`}
+function title(name,back='close'){return `<div class="modalhead"><h2>${esc(name)}</h2>${btn(back,icon('close'),'small','aria-label="关闭"')}</div>`}
 function ask(heading,text,action){
  show(title(heading)+`<p>${esc(text)}</p><div class="actions">${btn('close','取消')}${btn('yes','确认','primary')}</div>`,'narrow')
  $('[data-act=yes]').onclick=()=>{modal.close();action()}
@@ -75,9 +75,14 @@ function editor(pick=false){
  const x=profile(m)
  show(title((i<6?'我方':'对手')+' · 宠物配置')+`<div class="selectedPet">${img(p)}<div><h2>${esc(p.fullName)} ${p.types.map(tag).join('')}</h2><p>${esc(p.traitName)}　${esc(p.traitDescription)}</p></div>${btn('pick','更换宠物')}</div>
  <div class="formrow"><label>性格<select id="nature">${i>=6?'<option value="">？　自动推算</option>':''}${natures.map(n=>`<option value="${n.id}" ${selected(n.id,m.nature)}>${n.name}　↑${labels[keys.indexOf(n.upStat)]}　↓${labels[keys.indexOf(n.downStat)]}</option>`).join('')}</select></label>
- <label class="check"><input type="checkbox" id="lead" ${lead?'checked':''}>设为首发</label></div>
+ <label class="check"><input type="checkbox" id="lead" ${lead?'checked':''}>${screen==='battle'?'当前在场':'设为首发'}</label></div>
  <div class="sectionhead"><b>加点　${m.pts.length} / 3</b><span>${i>=6?'仅勾选确定的项目':'点选三项满个体'}</span>${i>=6?btn('unknown','重置为未知','quiet'):btn('preset','使用推荐','quiet')}</div>
  <div class="stats">${labels.map((l,k)=>btn('pt:'+k,`${l}${x.signs[k]===1?'↑':x.signs[k]===-1?'↓':''}<strong>${x.stats[k]??'？'}</strong>`,m.pts.includes(k)?'picked':'',`aria-pressed="${m.pts.includes(k)}"`)).join('')}</div>
+ <div class="sectionhead loadout"><b>携带技能</b><span>点击技能格添加或替换</span></div>
+ <div class="loadout-grid">${each4(j=>{
+  const s=g.skills.get(m.moves[j])
+  return btn('gear:'+j,s?skillArt(s)+esc(s.name):icon('plus')+'添加技能','tile '+(s?'':'blank'))
+ })}</div>
  <details ${Object.keys(m.panel||{}).length?'open':''}><summary>手填面板值</summary><p>填写后覆盖对应面板，清空可恢复自动计算。</p><div class="stats">${labels.map((l,j)=>`<label>${l}<input id="stat${j}" type="number" min="1" max="9999" placeholder="自动" value="${m.panel?.[j]??''}"></label>`).join('')}</div></details>
  <div class="actions">${btn('close','取消')}${btn('apply','保存配置','primary')}</div>`)
 }
@@ -97,7 +102,11 @@ function apply(){
    if(changed)state.events=state.events.filter(e=>e.a!==i&&e.b!==i)
    state.team[i]=m;state.example=false
    if(lead)state.active[+(i>=6)]=i
-   if(changed)activeMove=-1
+   else if(state.active.includes(i)){
+     const first=state.team.findIndex((p,k)=>p.id&&k!==i&&(k<6)===(i<6))
+     if(first>=0)state.active[+(i>=6)]=first
+   }
+   activeMove=-1
  });modal.close()
 }
 
@@ -185,14 +194,15 @@ function submit(){
  const ok=res.ledger.at(-1)
  flash(res.warnings.find(w=>w.index===state.events.length-1)?.text||('已记录'+(ok.combat?' · 已核对攻防':'')+(ok.health?' · 已核对生命':'')))
 }
-function choose(i,j){
- choice={i,j};searchAll=false
- show(title(name(i)+' · 技能 '+(j+1))+`<label class="search">${icon('search')}<input id="skillQuery" autocomplete="off" placeholder="搜索技能名或拼音"></label>
- <div class="sectionhead">${btn('all','可学技能','quiet')}<span>选择后加入技能栏并准备出招</span>${btn('forget','清空此格','quiet')}</div><div id="results"></div>`)
+function choose(i,j,draft=false){
+ choice={i,j,draft};searchAll=false
+ const p=draft?g.pets.get(edit.m.id):pet(i)
+ show(title(p.fullName+' · 技能 '+(j+1),draft?'backGear':'close')+`<label class="search">${icon('search')}<input id="skillQuery" autocomplete="off" placeholder="搜索技能名或拼音"></label>
+ <div class="sectionhead">${btn('all','可学技能','quiet')}<span>${draft?'保存配置后生效':'选择后加入技能栏并准备出招'}</span>${btn('forget','清空此格','quiet')}</div><div id="results"></div>`)
  findSkill();$('#skillQuery').focus()
 }
 function findSkill(){
- const {i,j}=choice,m=team(i),q=$('#skillQuery').value.trim().toLowerCase()
+ const {i,j}=choice,m=choice.draft?edit.m:team(i),q=$('#skillQuery').value.trim().toLowerCase()
  const allowed=new Set(g.learn.get(m.id))
  const a=[...g.skills.values()].filter(s=>(searchAll||allowed.has(s.id))&&(s.searchText||s.name).toLowerCase().includes(q))
  $('[data-act=all]').innerHTML=(searchAll?'全部技能':'可学技能')+' '+icon('swap')
@@ -308,10 +318,17 @@ function dispatch(act,v,t){
    else openEdit(i)
    break
  case 'use':select(i,j);break
+ case 'gear':choose(edit.i,i,true);break
+ case 'backGear':editor();break
  case 'choose':choose(i,j);break
  case 'all':searchAll=!searchAll;findSkill();break
  case 'skill':case 'forget':{
    const {i,j}=choice
+   if(choice.draft){
+     while(edit.m.moves.length<=j)edit.m.moves.push(null)
+     edit.m.moves[j]=act==='forget'?null:v
+     editor();break
+   }
    if(res.hp[i]===0)throw Error('宠物已倒下')
    change(()=>{const m=team(i);while(m.moves.length<=j)m.moves.push(null);m.moves[j]=act==='forget'?null:v},false)
    modal.close();select(i,act==='forget'?-1:j);break
@@ -327,9 +344,9 @@ function dispatch(act,v,t){
  case 'remove':change(()=>state.events.splice(i,1));history();break
  case 'undo':if(undo.length){state=undo.pop();res=g.solve(state);activeMove=-1;persist();render()}break
  case 'version':
- show(title('国服计算规则')+`<p>当前使用 Evenstar ${esc(ver.tag)} · ${esc(ver.patch)}。${esc(latest?'上游最新发布 '+latest:'暂未取得上游版本')}。</p><p>系统每 6 小时尝试检查一次，校验和测试通过后更新仓库中的网页。下载到电脑的单文件请重新下载新版。已打开的页面不会在对局中途切换公式。</p><p><a href="https://github.com/Evenstar-tools/roco-calculator/tree/${ver.revision}" target="_blank" rel="noopener">查看计算源码 ↗</a>　<a href="https://github.com/Evenstar-tools/roco-calculator/releases/latest" target="_blank" rel="noopener">上游发布 ↗</a></p>`,'narrow');break
+ show(title('国服计算规则')+`<p>当前使用 Evenstar ${esc(ver.tag)} · ${esc(ver.patch)}。${esc(latest?'上游最新发布 '+latest:'暂未取得上游版本')}。</p><p>系统每 6 小时尝试检查一次，校验和测试通过后更新仓库中的网页。下载到电脑的单文件请重新下载新版。已打开的页面不会在对局中途切换公式。右上角仅核对发布标签，图鉴补丁由更新任务检查。</p><p><a href="https://github.com/Evenstar-tools/roco-calculator/tree/${ver.revision}" target="_blank" rel="noopener">查看计算源码 ↗</a>　<a href="https://github.com/Evenstar-tools/roco-calculator/releases/latest" target="_blank" rel="noopener">上游发布 ↗</a></p>`,'narrow');break
  case 'help':
- show(title('使用说明')+`<h3>开局</h3><p>示例可直接试算。点卡片更换宠物、选择性格和三项加点。对方只确定部分信息时可单独勾选。手填面板值具有最高优先级。</p>
+ show(title('使用说明')+`<h3>开局</h3><p>示例可直接试算。点卡片更换宠物、选择性格、三项加点和携带技能。对方只确定部分信息时可单独勾选。手填面板值具有最高优先级。</p>
  <h3>对战</h3><p>点头像换宠，点技能决定出招方，点铅笔换技能。先看预计单段伤害，再填写实际伤害和剩余百分比。没有伤害的技能也能记录。调血只订正进度。记录中的删除会重新计算后续证据。</p>
  <h3>如何看结果</h3><p>按 60 级、三项满个体、不加双防的性格推算。只在候选一致时显示结果。物理核对物攻和物防，魔法核对魔攻和魔防。生命依赖扣血与百分比变化，击倒时不推生命。默认读数容差为 0.5 个百分点。</p>
  <p>默认采用计算器初始场景。场地、强化、入场次数、护盾、临时效果等不会自动跟踪。条件不明时可填写含全部倍率的等效威力，或只推生命。相同单段连击请填段数。无法确认的数值显示问号。</p>

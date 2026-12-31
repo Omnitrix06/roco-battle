@@ -12,7 +12,15 @@ const round=v=>Math.round(v*10)/10
 const selected=(a,b)=>a===b?'selected':''
 const cacheKey='roco_battle_v1'
 let state,g,ver,res,edit,choice,activeMove=-1,screen='setup',searchAll=false,undo=[],timer
-const team=i=>state.team[i],pet=i=>g.pets.get(team(i).id),name=i=>pet(i)?.fullName||'待选择',info=i=>res.info[i]
+const team=i=>state.team[i],pet=i=>g.pets.get(team(i).id),name=i=>pet(i)?.fullName||'待选择',info=i=>displayInfo(i)
+// Combat has no speed observation. Keep the speed field separate from
+// deductions based solely on the fixed three-point build assumption.
+function displayInfo(i){
+ const x=res.info[i],m=team(i)
+ if(i<6||m.pts.includes(5)||m.pts.length===3)return x
+ return {...x,pts:[...x.pts.slice(0,5),null],stats:[...x.stats.slice(0,5),m.panel?.[5]??null],
+   signs:[...x.signs.slice(0,5),m.nature?x.signs[5]:null]}
+}
 const actor=()=>state.active[state.side],target=()=>state.active[1-state.side]
 const move=()=>team(actor()).moves[activeMove]
 const profile=m=>g.describe(g.columns(m))
@@ -57,7 +65,7 @@ const head=(side,tip)=>`<div class="sectionhead"><h2><i></i>${side?'对手阵容
 function setup(){
  root.innerHTML=`<div class="pagehead"><div><h1>配置阵容</h1><p>点头像更换宠物和配装，点卡片左上角指定首发。</p></div>
  <div class="tools">${btn('import',icon('up')+'导入') }${btn('export',icon('down')+'导出') }${btn('saved',icon('save')+'我的阵容')}</div></div>
- ${[0,1].map(s=>`<section class="squad ${s?'away':''}">${head(s,s?'只选宠物即可，未知项在对战中反推':'每只选一种性格、三项加点')}
+ ${[0,1].map(s=>`<section class="squad ${s?'away':''}">${head(s,s?'只选宠物即可，技能、性格和加点可留空':'每只选一种性格、三项加点')}
  <div class="grid">${state.team.slice(6*s,6*s+6).map((_,j)=>setupSlot(j+6*s)).join('')}</div></section>`).join('')}
  <div class="startbar"><div>${btn('sample','载入示例','quiet') }${btn('clear','清空重配','quiet') }${state.example?'<span class="example">当前为示例阵容</span>':''}</div><div>
  ${btn('save',icon('save')+'保存我方阵容')}${btn('start',(state.events.length?'继续对战':'开始对战')+icon('arrow'),'primary big')}</div></div>`
@@ -110,14 +118,41 @@ function apply(){
  });modal.close()
 }
 
+const pct=n=>n>0&&n<.05?'<0.1':String(round(n))
+function rangeText(h){
+ if(!h)return '？'
+ return (h.min===h.max?pct(h.min):'约 '+pct(h.min)+'–'+pct(h.max))+'%'
+}
+function meter(range){
+ const lo=range?.min??0,hi=range?.max??0
+ return `<div class="bar" style="--hp:${lo}%;--hi:${hi}%;--fill:${hi<=20?'#f47d67':hi<=50?'#efb34c':'#48d29f'}"><b>${esc(rangeText(range))}</b></div>`
+}
 function bar(i){
  const h=res.hp[i],max=info(i).stats[0]
- return `<div class="bar" style="--hp:${h??0}%;--fill:${h==null?'transparent':h<=20?'#f47d67':h<=50?'#efb34c':'#48d29f'}"><b>${h==null?'？':round(h)+'%'}</b></div><small>${max&&h!=null?Math.round(max*h/100):'？'} / ${max||'？'}</small>`
+ return meter(res.hpRange[i])+`<small>${max&&h!=null?Math.round(max*h/100):'？'} / ${max||'？'}</small>`
+}
+function healthLine(i,draft=null){
+ const index=state.events.findLastIndex(e=>e.b===i&&(e.hit||e.after!=null||e.setHP!=null))
+ const ev=draft||state.events[index]
+ const range=draft?res.previewHP(ev):res.hpRange[i]
+ const total=ev?.hit*(ev?.count??1),loss=ev?.loss??total
+ const delta=ev?.hit?`${loss===total?'':'伤害 '+total+' · '}${draft?'待扣':'上次'} −${loss}`:draft?'待记录':''
+ return `<span>生命</span>${meter(range)}${delta?`<strong>${delta}</strong>`:''}${!draft&&ev?.hit&&ev.after==null&&ev.setHP==null?btn('supply:'+index,'补余血','supply'):''}`
+}
+const damageText=d=>d.min===d.max?String(d.min):d.min+'–'+d.max
+function estimate(i,s){
+ if(!['physical','magical'].includes(s.category))return ''
+ const b=state.active[i<6?1:0]
+ if(res.hp[i]===0||res.hp[b]===0)return ''
+ try{
+   const d=g.forecast(state.team,res.cols,{a:i,b,skill:s.id},res.hpRange[b],res.hpRange[i])
+   return d?`<b class="estimate" title="默认条件下的预计单段伤害">${damageText(d)}</b>`:''
+ }catch{return ''}
 }
 function tile(i,j,tiny=false){
  const s=g.skills.get(team(i).moves[j]),active=i===actor()&&activeMove===j
  const action=s?'use':'choose'
- const content=s?skillArt(s)+(tiny?'':`<span>${esc(s.name)}<small>${cat(s)} · ${s.cost??'？'} 能量</small></span>`):icon('plus')+(tiny?'':'添加技能')
+ const content=s?skillArt(s)+(tiny?'':`<span>${esc(s.name)}<small>${cat(s)} · ${s.cost??'？'} 能量 ${estimate(i,s)}</small></span>`):icon('plus')+(tiny?'':'添加技能')
  return btn(action+':'+i+':'+j,content,'tile '+(s?'':'blank ')+(active?'picked':''),`title="${s?esc(s.name+' · '+s.description):'添加技能'}"`)
 }
 const each6=fn=>Array.from({length:6},(_,j)=>fn(j)).join('')
@@ -132,73 +167,117 @@ function bench(i){
 function fighter(i){
  return `<div class="fighter ${i>=6?'away':''} ${i===actor()?'attacking':''} ${res.hp[i]===0?'out':''}">
  <div class="fhead">${img(pet(i))}<div><small>${i<6?'我方':'对手'} · ${i===actor()?'出招':'受击'}</small><h2>${esc(name(i))}</h2></div>
- ${btn('hp:'+i,'调血','small') }${btn('edit:'+i,icon('tune'),'small','title="修改配置"')}</div>
- <div class="moves">${each4(j=>`<div>${tile(i,j)}${team(i).moves[j]?btn('choose:'+i+':'+j,icon('edit'),'pen','title="更换技能"'):''}</div>`)}</div></div>`
+ ${btn('unseen:'+i,'技能未知','small unseen'+(i===actor()&&activeMove<0?' picked':''),'title="将这只宠物设为出招方，稍后可补技能"')}${btn('hp:'+i,'调血','small') }${btn('edit:'+i,icon('tune'),'small','title="修改配置"')}</div>
+ <div class="moves">${each4(j=>`<div>${tile(i,j)}${team(i).moves[j]?btn('choose:'+i+':'+j,icon('edit'),'pen','title="更换技能"'):''}</div>`)}</div><div class="healthLine" id="health${i}">${healthLine(i)}</div></div>`
 }
 function field(id,label,value='',hint='',ext=''){
  return `<label>${label}<input type="number" step="any" inputmode="decimal" id="${id}" placeholder="${hint}" value="${value}" ${ext}></label>`
 }
+function deductions(i,x){
+ const hits=state.events.filter(e=>e.hit&&(e.a===i||e.b===i))
+ if(!hits.length)return ''
+ const sources=new Set()
+ state.events.forEach((ev,k)=>{
+   const row=res.ledger[k]
+   if(ev.b===i&&row.health)sources.add('扣血比例 → 生命')
+   if(row.combat&&(ev.b===i||ev.a===i)){
+     const kind=g.kind(ev)
+     sources.add((kind===1?'物理':'魔法')+'伤害 → '+labels[ev.b===i?kind+2:kind])
+   }
+ })
+ const evidence=[...sources].join('　')
+ const namesFor=value=>labels.filter((_,k)=>x.pts[k]===value)
+ const yes=namesFor(true),no=namesFor(false),left=namesFor(null)
+ const points=[yes.length&&yes.join('、')+'已加点',no.length&&no.join('、')+'未加点',
+   left.length&&yes.length<3&&'剩余 '+(3-yes.length)+' 项待定'].filter(Boolean).join('，')
+ const n=x.candidates.length
+ const choices=x.candidates.map(c=>c.name).join('、')
+ const nature=x.nature?'性格已确定为'+x.nature.name:n===natures.length?'性格 ？　暂未排除任何性格':`性格未定（${n} 种可能）　${choices}`
+ let hint=''
+ if(x.stats[0]==null&&hits.some(e=>e.b===i&&e.after==null)&&res.hp[i]!==0)hint='补录受击后的剩余百分比，可推生命加点。'
+ else if(x.stats[1]==null&&x.stats[2]==null)hint='再记一次对手用已知技能打出的伤害，可核对物攻或魔攻。'
+ else if(x.stats[3]==null||x.stats[4]==null)hint=x.stats[3]==null?'再用物理技能攻击，可核对物防。':'再用魔法技能攻击，可核对魔防。'
+ return `<div class="deductions">${evidence?`<div>${esc(evidence)}　·　伤害无法测速度</div>`:''}<b>${points}</b><div>${esc(nature)}</div>${hint?`<span>${hint}</span>`:''}</div>`
+}
 function battle(){
  const a=actor(),b=target(),s=g.skills.get(move()),r=state.active[1],x=info(r),last=res.warnings.at(-1)
- root.innerHTML=`<div class="pagehead"><div><h1>实战推算</h1><p>点头像换宠，点技能出招。已记录 ${state.events.length} 条。</p></div>
+ const pending=state.events.findLastIndex(ev=>!ev.skill&&ev.hit&&[ev.a,ev.b].includes(r))
+ const hpChoices=x.stats[0]==null&&res.ledger.some((v,k)=>v.health&&state.events[k].b===r)?[...new Set(x.cols[0].map(v=>v.value))].sort((a,b)=>a-b):[]
+ root.innerHTML=`<div class="pagehead"><div><h1>实战推算</h1><p>点头像换宠，技能旁为预计单段伤害。已记录 ${state.events.length} 条。</p></div>
  <div class="tools">${btn('undo',icon('back')+'撤销','',undo.length?'':'disabled') }${btn('history',icon('time')+'记录') }${btn('export',icon('down')+'导出') }${btn('new','下一局')}</div></div>
  <div class="arena"><aside>${head(0,'点击换宠')}<div class="roster">${each6(bench)}</div></aside>
  <div class="live"><div class="duel">${fighter(state.active[0])}${btn('reverse',icon('swap'),'reverse','title="切换出招方" aria-label="切换出招方"')}${fighter(state.active[1])}</div>
  <form id="entry"><div class="formhead"><strong>${esc(name(a))}　${icon('arrow')}　${esc(name(b))}</strong>
- ${s?tag(s.type)+esc(s.name)+' · '+cat(s):'<span>先点上方技能，也可仅记录血量</span>'}
+ ${s?tag(s.type)+esc(s.name)+' · '+cat(s):`<span>${a<6?'对手技能可留空，点我方技能可推防御':'没看清技能也能填伤害，记录后可补录'}</span>`}
  ${s?.category==='dual'?'<select id="dual"><option value="">请选择伤害类型</option><option value="1">物理</option><option value="2">魔法</option></select>':''}
  <span id="predict"></span></div>
- <div class="inputs">${field('from','受击前血量 %',res.hp[b]==null?'':round(res.hp[b]),'未知') }${field('hit','单段伤害','','输入数字','min="1" step="1"') }${field('after','剩余血量 %','','如 83.9','min="0" max="100"')}
+ <div class="inputs">${field('from','受击前血量 %',res.hp[b]==null?'':round(res.hp[b]),rangeText(res.hpRange[b])) }${field('hit','单段伤害','','输入数字','min="1" step="1"') }${field('after','剩余血量 %','','如 83.9','min="0" max="100"')}
  <button class="primary" type="submit">${icon('check')}记录并推算</button></div>
  <details><summary>强化、减伤与多段伤害</summary>
- <div class="stats">${field('attack','攻击层数',0)}${field('defense','防御层数',0)}${field('reduction','伤害倍率',1)}${field('count','相同段数',1)}${field('loss','实际扣血','','自动') }${field('power','等效威力','','自动') }${field('err','容差 ± %',0.5)}</div>
+ <div class="stats">${field('attack','攻击层数',0)}${field('defense','防御层数',0)}${field('reduction','伤害倍率',1)}${field('count','相同段数',1)}${field('loss','实际扣血','','自动') }${field('power','等效威力','','自动') }${field('err','容差 ± %','','自动')}</div>
  <div class="checks"><label><input id="burst" type="checkbox">爆发</label><label><input id="onlyHP" type="checkbox">只推生命</label><label><input id="skipHP" type="checkbox">跳过生命</label></div>
  <p>等效威力需包含属性和技能倍率。各段伤害不同、护盾或回复影响读数时，请单独记录并跳过受影响的推算。</p></details></form>
  <div class="result away"><div class="sectionhead"><h2><i></i>${esc(name(r))} · 推算</h2><div>${summary(x)}</div>${btn('edit:'+r,'校正配置','quiet')}</div>
  <div class="stats">${labels.map((l,k)=>`<div class="${x.pts[k]?'yes':''}">${l}${x.signs[k]===1?'↑':x.signs[k]===-1?'↓':''}<b>${x.stats[k]??'？'}</b><small>${x.pts[k]==null?'加点 ？':x.pts[k]?'已加点':'未加点'}</small></div>`).join('')}</div>
+ ${deductions(r,x)}
+ ${hpChoices.length?`<p class="detail">生命上限候选　${hpChoices.join(' / ')}</p>`:''}
+ ${pending>=0?btn('attach:'+pending,`第 ${pending+1} 条 · ${esc(name(state.events[pending].a))} 技能未知　查看匹配并补录 ›`,'pending'):''}
  ${last?btn('history',esc('第 '+(last.index+1)+' 条 · '+last.text),'warning'):''}</div>
  </div></div>
  <section class="away opp">${head(1,'点头像换宠，点性格和加点可校正')}<div class="grid">${each6(j=>bench(j+6))}</div></section>`
  predict()
 }
 function capture(){
- const a=actor(),b=target(),ev={a,b,moves:team(a).moves.slice(),other:team(b).moves.slice(),attackerHP:res.hp[a]??100}
+ const a=actor(),b=target(),ev={a,b,autoFrom:false,moves:team(a).moves.slice(),other:team(b).moves.slice(),attackerHP:res.hp[a]??100}
  if(move())ev.skill=move()
  for(const k of ['hit','from','after','attack','defense','power','count','loss','reduction','err','dual']){
    const input=$('#'+k)
    if(input&&input.value!=='')ev[k]=Number(input.value)
  }
  for(const k of ['onlyHP','skipHP','burst'])if($('#'+k).checked)ev[k]=true
- if(ev.from==null){ev.from=100;ev.skipHP=true;ev.unknownFrom=true}
+ if(!$('#from').dataset.manual){
+   ev.autoFrom=true
+   ev.from=res.hpRange[b]?.max??100
+ }else if(ev.from==null){ev.from=100;ev.skipHP=true;ev.unknownFrom=true}
  return ev
 }
 function predict(){
  const p=$('#predict')
  if(!p)return
+ const ev=capture(),line=$('#health'+ev.b)
  p.textContent=''
+ line.innerHTML=healthLine(ev.b)
+ $('#entry button.primary').innerHTML=icon('check')+(ev.hit?'扣血并推算':ev.after!=null?'更新血量':'记录并推算')
+ if(!ev.skill&&ev.hit==null&&ev.after==null)return
  try{
-   const ev=capture()
-   if(!ev.skill)return
    g.validate(ev)
-   const d=g.damage(state.team,res.cols,ev)
-   p.textContent=d?'预计单段 '+d.min+(d.min===d.max?'':' – '+d.max):'仅记录'
+   if(ev.hit||ev.after!=null)line.innerHTML=healthLine(ev.b,ev)
+   if(ev.skill){
+     const d=g.forecast(state.team,res.cols,ev,ev.autoFrom?res.hpRange[ev.b]:null,res.hpRange[ev.a])
+     p.textContent=d?'预计单段 '+damageText(d):'仅记录'
+   }else if(ev.hit)p.textContent=ev.after!=null?'按实测血量记录':'可选填剩余血量'
  }catch(e){p.textContent='请检查输入'}
 }
 function submit(){
  const ev=capture()
  if(res.hp[ev.a]===0||res.hp[ev.b]===0)throw Error('有宠物已倒下，请先换宠或调整血量')
- if(ev.hit&&!ev.skill&&ev.after==null)throw Error('请先选择技能')
- if(ev.hit&&!ev.skill&&ev.after!=null)ev.onlyHP=true
  g.validate(ev)
  change(()=>state.events.push(ev))
- const ok=res.ledger.at(-1)
- flash(res.warnings.find(w=>w.index===state.events.length-1)?.text||('已记录'+(ok.combat?' · 已核对攻防':'')+(ok.health?' · 已核对生命':'')))
+ const ok=res.ledger.at(-1),w=res.warnings.find(w=>w.index===state.events.length-1)
+ const status=ev.hit||ev.after!=null?name(ev.b)+' 剩余 '+rangeText(res.hpRange[ev.b]):'已记录技能'
+ const msg=w?.text||(ok.combat?'已核对攻防':!ev.skill&&ev.hit?'可补录技能推算攻防':ok.health?'已核对生命':'')
+ flash(status+(msg?' · '+msg:''))
 }
-function choose(i,j,draft=false){
- choice={i,j,draft};searchAll=false
+function choose(i,j,draft=false,record=null){
+ choice={i,j,draft,record};searchAll=false
+ const ev=state.events[record]
+ const matches=ev?g.suggestions(state.team,res.cols,ev,res.ledger[record]):[]
+ const hint=ev?`<div class="possible"><b>单段伤害 ${ev.hit} · ${matches.length?'可能的技能':'未找到可直接匹配的技能'}</b>
+ <p>按当时的伤害和当前面板核对可学的物理、魔法技能。特殊效果可能影响结果，确认后再选。</p>
+ ${matches.map(m=>btn('skill:'+m.skill,esc(g.skills.get(m.skill).name)+' · '+labels[m.stat]+' '+m.values.join('/'),'small')).join('')}</div>`:''
  const p=draft?g.pets.get(edit.m.id):pet(i)
- show(title(p.fullName+' · 技能 '+(j+1),draft?'backGear':'close')+`<label class="search">${icon('search')}<input id="skillQuery" autocomplete="off" placeholder="搜索技能名或拼音"></label>
- <div class="sectionhead">${btn('all','可学技能','quiet')}<span>${draft?'保存配置后生效':'选择后加入技能栏并准备出招'}</span>${btn('forget','清空此格','quiet')}</div><div id="results"></div>`)
+ show(title(p.fullName+(ev?' · 补录第 '+(record+1)+' 条':' · 技能 '+(j+1)),draft?'backGear':'close')+hint+`<label class="search">${icon('search')}<input id="skillQuery" autocomplete="off" placeholder="搜索技能名或拼音"></label>
+ <div class="sectionhead">${btn('all','可学技能','quiet')}<span>${ev?'补录后重算原记录，不重复扣血':draft?'保存配置后生效':'选择后加入技能栏并准备出招'}</span>${ev?'':btn('forget','清空此格','quiet')}</div><div id="results"></div>`)
  findSkill();$('#skillQuery').focus()
 }
 function findSkill(){
@@ -206,14 +285,20 @@ function findSkill(){
  const allowed=new Set(g.learn.get(m.id))
  const a=[...g.skills.values()].filter(s=>(searchAll||allowed.has(s.id))&&(s.searchText||s.name).toLowerCase().includes(q))
  $('[data-act=all]').innerHTML=(searchAll?'全部技能':'可学技能')+' '+icon('swap')
- $('#results').innerHTML=`<div class="skilllist">${a.map(s=>btn('skill:'+s.id,skillArt(s)+`<div><b>${esc(s.name)}</b> ${tag(s.type)} ${cat(s)} · 威力 ${s.basePower??'—'} · ${s.cost??'？'} 能量<p>${esc(s.description)}</p></div>`,m.moves[j]===s.id?'picked':'',m.moves.some((v,k)=>v===s.id&&k!==j)?'disabled':'')).join('')||'<p>未找到，点「可学技能」切换到全部技能。</p>'}</div>`
+ $('#results').innerHTML=`<div class="skilllist">${a.map(s=>btn('skill:'+s.id,skillArt(s)+`<div><b>${esc(s.name)}</b> ${tag(s.type)} ${cat(s)} · 威力 ${s.basePower??'—'} · ${s.cost??'？'} 能量<p>${esc(s.description)}</p></div>`,choice.record==null&&m.moves[j]===s.id?'picked':'',choice.record==null&&m.moves.some((v,k)=>v===s.id&&k!==j)?'disabled':'')).join('')||'<p>未找到，点「可学技能」切换到全部技能。</p>'}</div>`
+}
+function addKnownMove(moves,id){
+ if(moves.includes(id))return
+ const empty=moves.indexOf(null)
+ if(empty>=0)moves[empty]=id
+ else if(moves.length<4)moves.push(id)
 }
 function history(){
- show(title('对战记录')+`<p>删除记录或修改面板后，会按时间顺序重新推算。</p><div id="results">${state.events.map((ev,j)=>{
+ show(title('对战记录')+`<p>可给未知出招补录技能。补录或删除后会按时间顺序重新推算。</p><div id="results">${state.events.map((ev,j)=>{
    const {a,b,skill,hit,after,setHP}=ev,w=res.warnings.filter(x=>x.index===j)
    return `<div class="line"><div><b>${j+1}　${setHP!=null?esc(name(b))+' 调血 '+setHP+'%':esc(name(a))+' → '+esc(name(b))}</b>
-   ${setHP!=null?'':`<p>${esc(g.skills.get(skill)?.name||'仅血量')}　${hit?hit+' × '+(ev.count||1):'—'}　${ev.unknownFrom?'？':ev.from}% → ${after??'？'}%</p>`}
-   ${w.map(x=>`<p class="warning">${esc(x.text)}</p>`).join('')}</div>${btn('remove:'+j,'删除','small')}</div>`
+   ${setHP!=null?'':`<p>${esc(g.skills.get(skill)?.name||(hit?'技能未知':'仅血量'))}　${hit?hit+' × '+(ev.count||1):'—'}　${esc(rangeText(res.ledger[j].before))} → ${esc(rangeText(res.ledger[j].after))}</p>`}
+   ${w.map(x=>`<p class="warning">${esc(x.text)}</p>`).join('')}</div>${!skill&&hit&&setHP==null?btn('attach:'+j,'补录技能','small'):''}${btn('remove:'+j,'删除','small')}</div>`
  }).reverse().join('')||'<p>暂无记录</p>'}</div>`)
 }
 
@@ -239,6 +324,7 @@ function readSave(data){
  for(const e of s.events){
    if(!Number.isInteger(e.b)||e.b<0||e.b>=12)fail()
    if(e.setHP!=null){if(!Number.isFinite(e.setHP)||e.setHP<0||e.setHP>100)fail();continue}
+   if(e.autoFrom!=null&&typeof e.autoFrom!=='boolean')fail()
    if(!moves(e.moves)||!moves(e.other)||e.dual!=null&&![1,2].includes(e.dual)||!Number.isFinite(e.attackerHP))fail()
    g.validate(e)
  }
@@ -269,9 +355,17 @@ function begin(){
 }
 function select(i,j){
  if(res.hp[i]===0)throw Error('宠物已倒下，请先调整血量')
+ const inputs=i===actor()?[...document.querySelectorAll('#entry input')]:[]
+ const open=$('#entry details').open
  state.side=+(i>=6);state.active[state.side]=i
  activeMove=j;persist();render()
- if(j>=0)$('#hit').focus({preventScroll:true})
+ for(const old of inputs){
+   const input=$('#'+old.id)
+   input.value=old.value;input.checked=old.checked
+   if(old.dataset.manual)input.dataset.manual='1'
+ }
+ if(inputs.length){$('#entry details').open=open;predict()}
+ $('#hit').focus({preventScroll:true})
 }
 function dispatch(act,v,t){
  const i=Number(v),j=Number(t)
@@ -317,13 +411,27 @@ function dispatch(act,v,t){
    if(!state.active.includes(i))change(()=>{if((actor()<6)===(i<6))activeMove=-1;state.active[+(i>=6)]=i})
    else openEdit(i)
    break
+ case 'unseen':select(i,-1);break
  case 'use':select(i,j);break
  case 'gear':choose(edit.i,i,true);break
  case 'backGear':editor();break
  case 'choose':choose(i,j);break
  case 'all':searchAll=!searchAll;findSkill();break
  case 'skill':case 'forget':{
-   const {i,j}=choice
+   const {i,j,record}=choice
+   if(record!=null){
+     change(()=>{
+       const ev=state.events[record]
+       ev.skill=v
+       // Older saves marked every unidentified hit with an HP reading as HP-only.
+       if(!('autoFrom' in ev))delete ev.onlyHP
+       addKnownMove(ev.moves,v)
+       addKnownMove(team(i).moves,v)
+     })
+     if(choice.fromHistory)history()
+     else modal.close()
+     break
+   }
    if(choice.draft){
      while(edit.m.moves.length<=j)edit.m.moves.push(null)
      edit.m.moves[j]=act==='forget'?null:v
@@ -340,6 +448,26 @@ function dispatch(act,v,t){
    if(!$('#correct').value)throw Error('请填写血量')
    change(()=>state.events.push({b:i,setHP:Number($('#correct').value)}));modal.close();break
  }
+ case 'supply':{
+   const ev=state.events[i]
+   show(title(name(ev.b)+' · 补录第 '+(i+1)+' 条余血')+`<p>本次伤害 ${ev.hit} × ${ev.count||1}。补录会重算生命和加点，不会再次扣血。</p>`+
+     field('reading','受击后的剩余血量 %','','如 83.9')+`<div class="actions">${btn('saveReading:'+i,'确认','primary')}</div>`,'narrow')
+   $('#reading').focus()
+   break
+ }
+ case 'saveReading':{
+   if(!$('#reading').value)throw Error('请填写剩余血量')
+   change(()=>state.events[i].after=Number($('#reading').value))
+   modal.close()
+   flash(res.warnings.find(w=>w.index===i)?.text||'余血已补录，推算已更新')
+   break
+ }
+ case 'attach':{
+   const fromHistory=modal.open
+   choose(state.events[i].a,0,false,i)
+   choice.fromHistory=fromHistory
+   break
+ }
  case 'history':history();break
  case 'remove':change(()=>state.events.splice(i,1));history();break
  case 'undo':if(undo.length){state=undo.pop();res=g.solve(state);activeMove=-1;persist();render()}break
@@ -351,8 +479,9 @@ function dispatch(act,v,t){
  <p><a href="https://github.com/Evenstar-tools/roco-calculator/tree/${ver.revision}" target="_blank" rel="noopener">查看计算源码 ↗</a>　<a href="https://github.com/Evenstar-tools/roco-calculator/releases/latest" target="_blank" rel="noopener">上游发布 ↗</a></p>`,'narrow');break
  case 'help':
  show(title('使用说明')+`<h3>开局</h3><p>示例可直接试算。点卡片更换宠物、选择性格、三项加点和携带技能。对方只确定部分信息时可单独勾选。手填面板值具有最高优先级。</p>
- <h3>对战</h3><p>点头像换宠，点技能决定出招方，点铅笔换技能。先看预计单段伤害，再填写实际伤害和剩余百分比。没有伤害的技能也能记录。调血只订正进度。记录中的删除会重新计算后续证据。</p>
- <h3>如何看结果</h3><p>按 60 级、三项满个体、不加双防的性格推算。只在候选一致时显示结果。物理核对物攻和物防，魔法核对魔攻和魔防。生命依赖扣血与百分比变化，击倒时不推生命。默认读数容差为 0.5 个百分点。</p>
+ <h3>对战</h3><p>点头像换宠，点我方技能看预计伤害。对方四个技能都能留空。输入实战单段伤害，按回车或点「扣血并推算」。知道剩余百分比时可一并填写。生命上限未知时显示剩余范围，连击会累计扣血。点「调血」可直接订正。</p>
+ <h3>没看清出招</h3><p>点出招方的「技能未知」，填伤害就能扣血。点「记录」里的「补录技能」查看可能匹配的招式，确认后按原记录核对攻防。候选不会自动填入。</p>
+ <h3>如何看结果</h3><p>按 60 级、三项满个体、不加双防的性格推算。只在候选一致时显示结果。物理核对物攻和物防，魔法核对魔攻和魔防。生命依赖扣血与百分比变化，击倒时不推生命。伤害不能测出速度。对手的速度加点只显示手动配置，性格候选也不代表已加点。从满血开始或前后读数都带小数时，若余血带小数，容差自动取 0.1 个百分点。其他情况取 0.5，可手动调整。</p>
  <p>默认采用计算器初始场景。场地、强化、入场次数、护盾、临时效果等不会自动跟踪。条件不明时可填写含全部倍率的等效威力，或只推生命。相同单段连击请填段数。无法确认的数值显示问号。</p>
  <p>记录仅存于当前浏览器。导出可备份整局。图标来自 BWIKI 与 Evenstar，计算模块使用 MIT 许可。</p>`);break
  }
@@ -374,6 +503,7 @@ document.addEventListener('input',e=>attempt(()=>{
    if(el.value==='')delete edit.m.panel[k];else edit.m.panel[k]=Number(el.value)
    $('#modal .stats button:nth-child('+(k+1)+') strong').textContent=profile(edit.m).stats[k]??'？'
  }
+ if(el.id==='from')el.dataset.manual='1'
  if(el.closest('#entry'))predict()
 }))
 $('#upload').onchange=async e=>{

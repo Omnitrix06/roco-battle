@@ -84,3 +84,64 @@ test('S6 初版两次示例录入',{skip:ver.data!=='707350e8149ba27b49dab0014f3
  assert.deepEqual(r.info[6].stats,[434,null,233,null,205,null])
  assert.equal(r.info[6].nature,null)
 })
+
+test('技能未知时可以只记伤害，匹配技能不会篡改原记录',()=>{
+ const e={a:6,b:0,from:100,hit:159,moves:[],autoFrom:true}
+ const r=solve(e)
+ assert.equal(Math.round(r.hp[0]*10),551)
+ assert.equal(r.info[6].stats[2],null)
+ const matches=g.suggestions(s.team,r.cols,e,r.ledger[0])
+ assert.ok(matches.some(m=>m.skill===bubble.skill&&m.stat===2&&m.values.includes(233)))
+ assert.equal(e.skill,undefined)
+ const replay=solve({...e,skill:bubble.skill})
+ assert.equal(replay.info[6].stats[2],233)
+ assert.equal(replay.hp[0],r.hp[0])
+ assert.throws(()=>solve({...e,hit:undefined}))
+})
+test('对手四格全空，落雷按实际伤害累计掉血，补录百分比可确认生命',()=>{
+ assert.equal(s.team[6].moves.length,0)
+ const e={...thunder,autoFrom:true,hit:70}
+ const once=solve(e),twice=solve(e,e)
+ assert.equal(once.info[6].stats[4],205)
+ assert.equal(once.info[6].stats[0],null)
+ assert.deepEqual(once.hpRange[6],{min:100-7000/355,max:100-7000/501})
+ assert.deepEqual(once.previewHP(e),twice.hpRange[6])
+ assert.equal(twice.hp[6],null)
+ assert.equal(twice.hpRange[6].max,100-14000/501)
+ const r=solve(e,{...e,after:67.7})
+ assert.equal(r.hp[6],67.7)
+ assert.equal(r.info[6].stats[0],434)
+ assert.equal(r.info[6].pts[0],true)
+ assert.equal(solve({...e,after:83.9,err:.5}).info[6].stats[0],null)
+ assert.equal(solve({...e,after:83.9,skill:undefined}).info[6].stats[0],434)
+ assert.equal(solve({...e,after:84}).info[6].stats[0],null)
+})
+test('未知上限不会提前判倒下，调血、实际扣血、异常伤害和重新指定起点',()=>{
+ const e={a:0,b:6,autoFrom:true,from:100,hit:400}
+ assert.equal(solve(e).hpRange[6].min,0)
+ assert.equal(solve(e).hp[6],null)
+ assert.equal(solve(e,e).hp[6],0)
+ assert.equal(solve({...e,after:0}).info[6].stats[0],null)
+ assert.equal(solve(e,{b:6,setHP:65},{...e,loss:30}).hpRange[6].max,65-3000/501)
+ assert.equal(solve(e,{...e,autoFrom:false,from:80,loss:0}).hp[6],80)
+ const r=solve({...e,skill:thunder.skill,hit:222})
+ assert.equal(r.warnings.length,1)
+ assert.ok(r.hpRange[6].max<60)
+ assert.equal(r.info[6].stats[4],null)
+})
+
+test('只用扣血和百分比只确认生命，不会推算出速度、其他加点或性格',()=>{
+ const raw={a:0,b:6,from:100,hit:70,after:83.9}
+ for(const e of [raw,{...raw,skill:thunder.skill,onlyHP:true}]){
+   const x=solve(e).info[6]
+   assert.deepEqual(x.stats,[434,null,null,null,null,null])
+   assert.deepEqual(x.pts,[true,null,null,null,null,null])
+   assert.equal(x.nature,null)
+   assert.equal(x.signs[5],null)
+   assert.ok(x.candidates.length>1)
+ }
+ const x=solve({...thunder,hit:70,after:83.9}).info[6]
+ assert.equal(x.stats[5],null)
+ assert.equal(x.pts[5],null)
+ assert.equal(x.nature,null)
+})

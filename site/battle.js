@@ -37,27 +37,36 @@ export function createEngine(db){
    return constrain(cols)
  }
  // Only narrow individual stat scales. No list of complete builds is generated.
+ // For each legal nature, count mandatory and optional point slots. Keep
+ // only values which can coexist with exactly three points in that nature.
+ function compatible(c,n){
+   const fit=c.map((col,i)=>col.filter(x=>x.sign===Math.sign((n.multipliers[keys[i]]||1)-1)))
+   if(fit.some(col=>!col.length))return null
+   const low=fit.filter(col=>col.every(x=>x.pt)).length
+   const high=fit.filter(col=>col.some(x=>x.pt)).length
+   return low<=3&&high>=3?{fit,low,high}:null
+ }
  function constrain(c){
-   let change=true
-   while(change){
-     change=false
-     for(const [test,need] of [[v=>v.pt,3],[v=>v.sign===1,1],[v=>v.sign===-1,1]]){
-       if(c.some(a=>!a.length))return null
-       const low=c.filter(a=>a.every(test)).length,high=c.filter(a=>a.some(test)).length
-       if(low>need||high<need)return null
-       if(low===need||high===need)c.forEach((a,j)=>{
-         if(a.every(test)||!a.some(test))return
-         c[j]=a.filter(v=>test(v)===(high===need));change=true
-       })
-     }
+   const supported=c.map(()=>new Set())
+   for(const n of natures){
+     const choice=compatible(c,n)
+     if(!choice)continue
+     const {fit,low,high}=choice
+     fit.forEach((col,i)=>{
+       const flexible=col.some(x=>x.pt)&&col.some(x=>!x.pt)
+       for(const x of col){
+         if(flexible&&(x.pt?low===3:high===3))continue
+         supported[i].add(x)
+       }
+     })
    }
-   return c
+   return supported.every(a=>a.size)?c.map((col,i)=>col.filter(x=>supported[i].has(x))):null
  }
  function describe(c){
    const stats=c.map(a=>only(a.map(v=>v.value))),pts=c.map(a=>only(a.map(v=>v.pt)))
    const signs=c.map(a=>only(a.map(v=>v.sign)))
-   const nature=only(natures.filter(n=>keys.every((k,i)=>c[i].some(x=>x.sign===Math.sign((n.multipliers[k]||1)-1)))))
-   return {stats,pts,signs,nature,cols:c}
+   const candidates=natures.filter(n=>compatible(c,n))
+   return {stats,pts,signs,nature:only(candidates),candidates,cols:c}
  }
  function panel(c){
    return Object.fromEntries(keys.map((k,j)=>[k,(c[j].find(x=>x.sign===0&&!x.pt)||c[j][0]).value]))
@@ -104,6 +113,37 @@ export function createEngine(db){
    const values=unique(hits.map(h=>h.d))
    return {k,j,hits,min:Math.min(...values),max:Math.max(...values)}
  }
+ // A range of remaining HP must not silently select one threshold for a conditional skill.
+ function forecast(team,cols,ev,defender,attacker){
+   const ends=(r,v)=>r?unique([r.min,r.max]):[v]
+   const results=[]
+   for(const from of ends(defender,ev.from)){
+     for(const attackerHP of ends(attacker,ev.attackerHP)){
+       const d=damage(team,cols,{...ev,from,attackerHP})
+       if(!d)return null
+       results.push(d)
+     }
+   }
+   const {k,j}=results[0],hits=results.flatMap(d=>d.hits)
+   return {k,j,hits,min:Math.min(...results.map(d=>d.min)),max:Math.max(...results.map(d=>d.max)),
+     conditional:results.some(r=>r.hits.some((h,i)=>h.d!==results[0].hits[i].d))}
+ }
+ // Suggestions are deliberately separate from solve. A compatible hit is not proof of a move.
+ function suggestions(team,cols,ev,row){
+   const matches=[]
+   if(!ev.hit||ev.power!=null)return matches
+   for(const skill of new Set([...(ev.moves||[]),...(learn.get(team[ev.a].id)||[])])){
+     if(!['physical','magical'].includes(skills.get(skill)?.category))continue
+     let d
+     try{d=forecast(team,cols,{...ev,skill},row.before,row.attacker)}
+     catch{continue}
+     if(!d||d.conditional)continue
+     const fits=d.hits.filter(h=>h.d===ev.hit)
+     const away=ev.a>=6
+     if(fits.length)matches.push({skill,stat:away?d.k:d.j,values:unique(fits.map(h=>away?h.av:h.dv))})
+   }
+   return matches
+ }
  function validate(ev){
    const {a,b,hit,from,after,skill,loss,power,reduction,attack,defense,count=1}=ev
    check([a,b].every(i=>Number.isInteger(i)&&i>=0&&i<12)&&(a<6)!==(b<6),'请先选择双方在场宠物')
@@ -115,11 +155,19 @@ export function createEngine(db){
    check([attack??0,defense??0].every(x=>Number.isInteger(x)&&valid(x,-99,99)),'强化层数应为 −99 到 99 的整数')
    check(valid(reduction??1,0.0001,100)&&valid(power??1,.001,100000),'倍率和等效威力必须大于零')
    check(valid(ev.err??.5,0,100),'读数误差应为 0 到 100')
-   check(skill||after!=null,'请先选技能，或填写受击后血量')
+   check(skill||hit!=null||after!=null,'请填写伤害或剩余血量，也可以点技能单独记录')
  }
  function solve(state){
    const cols=state.team.map(m=>columns(m))
-   const warnings=[],hp=Array(12).fill(100),ledger=[]
+   const warnings=[],ledger=[]
+   // Each possible max HP shares one observed percentage and one running loss.
+   // Never feed a rounded bar or the midpoint of a range into the next hit.
+   const anchors=cols.map(()=>({pct:100,loss:0}))
+   function bounds(b,ref=anchors[b]){
+     if(!ref)return null
+     const values=cols[b][0].map(x=>Math.max(0,ref.pct-100*ref.loss/x.value))
+     return {min:Math.min(...values),max:Math.max(...values)}
+   }
    const warn=(i,s)=>warnings.push({index:i,text:s})
    const narrow=(i,k,f)=>{
      const next=cols[i].slice();next[k]=next[k].filter(f)
@@ -130,35 +178,49 @@ export function createEngine(db){
    state.events.forEach((ev,i)=>{
      if(ev.setHP!=null){
        check(valid(ev.setHP,0,100)&&cols[ev.b],'生命值无效')
-       hp[ev.b]=ev.setHP;ledger.push({});return
+       anchors[ev.b]={pct:ev.setHP,loss:0};ledger.push({});return
      }
      validate(ev)
      const {a,b,hit,from,after,skill,loss=hit*(ev.count||1)}=ev
-     const row={};ledger.push(row)
-     if(after!=null)hp[b]=after
-     else if(hit&&cols[b]){
-       const max=only(cols[b][0].map(x=>x.value))
-       hp[b]=max&&!ev.unknownFrom?Math.max(0,from-100*loss/max):null
+     if(!ev.autoFrom)anchors[b]=ev.unknownFrom?null:{pct:from,loss:0}
+     const ref=anchors[b],row={before:bounds(b),attacker:'autoFrom' in ev?bounds(a):null}
+     ledger.push(row)
+     if(after!=null){
+       if(hit&&after>0&&ref&&ref.pct>after&&loss>0&&!ev.skipHP&&!ref.skip){
+         const delta=ref.pct-after,total=ref.loss+loss
+         const precise=!Number.isInteger(after)&&(ref.pct===100||!Number.isInteger(ref.pct))
+         const err=ev.err??(precise?.1:.5)
+         row.health=narrow(b,0,x=>total<x.value && Math.abs(100*total/x.value-delta)<=err+1e-8)
+         if(!row.health)warn(i,'百分比和扣血不符，未采用生命推算')
+       }
+       anchors[b]={pct:after,loss:0}
+     }else if(hit&&ref){
+       ref.loss+=loss
+       if(ev.skipHP)ref.skip=true
      }
-     if(!hit)return
-     if(after>0&&from>after&&loss>0&&!ev.skipHP){
-       const delta=from-after,err=ev.err??.5
-       row.health=narrow(b,0,x=>loss<x.value && Math.abs(100*loss/x.value-delta)<=err+1e-8)
-       if(!row.health)warn(i,'百分比和扣血不符，未采用生命推算')
-     }
-     if(!skill||ev.onlyHP)return
-     const result=damage(state.team,cols,ev)
+     row.after=bounds(b)
+     if(!hit||!skill||ev.onlyHP)return
+     const result=forecast(state.team,cols,ev,row.before,row.attacker)
+     if(result?.conditional){warn(i,'血量范围会影响技能威力，暂不推算攻防');return}
      if(!result){warn(i,'无法确认此技能的单段伤害，只记录技能与血量');return}
      const {hits,k,j}=result,fit=hits.filter(h=>h.d===hit)
      const saveA=cols[a],saveB=cols[b]
      row.combat=fit.length>0&&narrow(a,k,x=>fit.some(h=>h.av===x.value))&&narrow(b,j,x=>fit.some(h=>h.dv===x.value))
+     if(row.combat)row.after=bounds(b)
      if(!row.combat){
        cols[a]=saveA;cols[b]=saveB
        warn(i,'伤害与面板不符，未用于攻防推算。请检查强化、减伤或威力')
      }
    })
-   return {info:cols.map(describe),hp,warnings,ledger,cols}
+   function previewHP(ev){
+     if(ev.after!=null)return {min:ev.after,max:ev.after}
+     const ref=ev.autoFrom?anchors[ev.b]:ev.unknownFrom?null:{pct:ev.from,loss:0}
+     return ref&&bounds(ev.b,{pct:ref.pct,loss:ref.loss+(ev.loss??ev.hit*(ev.count??1))})
+   }
+   const hpRange=cols.map((_,i)=>bounds(i))
+   const hp=hpRange.map(v=>v&&v.min===v.max?v.min:null)
+   return {info:cols.map(describe),hp,hpRange,previewHP,warnings,ledger,cols}
  }
- return {pets,skills,learn,member,sample,columns,describe,damage,solve,kind,validate,
+ return {pets,skills,learn,member,sample,columns,describe,damage,forecast,suggestions,solve,kind,validate,
    effectiveness:(id,t)=>E.getTypeMultiplier(skills.get(id).type,pets.get(t).types,db.typeChart)}
 }

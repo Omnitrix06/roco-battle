@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f5f7fc"><title>洛克实战计算器</title>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
+</head><body>
+<header><div class="wrap top">
+<div class="brand"><img src="mark.svg" width="36" height="36" alt="">洛克实战计算器</div>
+<nav id="steps"></nav><button id="ver" data-act="version">正在连接</button>
+</div></header>
+<main class="wrap" id="app"><div class="loading"><img src="mark.svg" width="54" alt=""><p>正在加载国服图鉴与伤害规则…</p></div></main>
+<footer class="wrap"><span>非官方玩家工具　·　60 级</span><span><a href="https://rococalc.top/" target="_blank" rel="noopener">Evenstar 计算器 ↗</a>　<a href="https://wiki.biligame.com/rocom/" target="_blank" rel="noopener">BWIKI ↗</a>　<button data-act="help">使用说明</button></span></footer>
+<dialog id="modal"></dialog><div id="notice" role="status" hidden></div>
+<input type="file" id="upload" accept=".json,application/json" hidden>
+<script type="module" src="app.js"></script></body></html>

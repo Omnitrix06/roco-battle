@@ -1,0 +1,1 @@
+{"name":"roco-battle","private":true,"type":"module","scripts":{"test":"node --test tools/engine.test.mjs"},"devDependencies":{"esbuild":"0.25.12"}}
